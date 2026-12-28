@@ -530,6 +530,17 @@ peak: new Int16Array(bytes.buffer.slice(44, 44 + 2 * Math.floor((bytes.byteLengt
   throw error;
 } finally {
   try {
+    // Quitting asks first while work runs, and nobody answers that here.
+    const page = app.windows()[0];
+    for (let i = 0; i < 30 && page; i += 1) {
+      const activity = await page
+        .evaluate(async () => (await fetch('/api/system/activity')).text())
+        .catch((error) => String(error).slice(0, 200));
+      console.log('PROOF activity', i, activity.slice(0, 400));
+      if (i === 0) await shoot('before-quit');
+      if (/"busy":\s*\[\]/.test(activity) && /"work_requests":\s*0/.test(activity)) break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
     await app.close();
     if (verifyManagedShutdown) {
       const sentinel = join(profile, 'data', 'run_sentinel.json');

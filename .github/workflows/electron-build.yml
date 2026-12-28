@@ -5,6 +5,8 @@ on:
     inputs:
       version: { type: string, required: true }
       draft_run: { type: string, default: '' }
+      art: { type: string, default: 'electron-release' }
+      hosts: { type: string, default: '[]' }
       nets: { type: string, default: '["cut"]' }
 permissions:
   contents: read
@@ -19,10 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         net: ${{ fromJSON(inputs.nets) }}
-        host:
-          - { os: windows-2022, art: win32-x64, file: win-x64.exe }
-          - { os: ubuntu-22.04, art: linux-x64, file: linux-x64.deb }
-          - { os: macos-15, art: darwin-arm64, file: mac-arm64.dmg }
+        host: ${{ fromJSON(inputs.hosts) }}
     runs-on: ${{ matrix.host.os }}
     timeout-minutes: 150
     steps:
@@ -38,12 +37,12 @@ jobs:
         name: Install the real build
         run: |
           D="$RUNNER_TEMP/rel"; mkdir -p "$D"; N="VoiceStudio-$VERSION-${{ matrix.host.file }}"
-          if [ -n "$DRAFT_RUN" ]; then gh run download "$DRAFT_RUN" -R "$GITHUB_REPOSITORY" -n "electron-release-${{ matrix.host.art }}" -D "$D"; else gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "$N" -D "$D"; fi
+          if [ -n "$DRAFT_RUN" ]; then gh run download "$DRAFT_RUN" -R "$GITHUB_REPOSITORY" -n "${{ inputs.art }}-${{ matrix.host.art }}" -D "$D"; else gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "$N" -D "$D"; fi
           F=$(find "$D" -name "$N" | head -1); test -f "$F"; ls -l "$F"
           if [ "$RUNNER_OS" = Windows ]; then
             powershell -Command "\$p=Start-Process '$(cygpath -w "$F")' -ArgumentList '/S','/D=C:\VoiceStudio' -PassThru; if(-not \$p.WaitForExit(300000)){exit 9}; exit \$p.ExitCode"; E='C:\VoiceStudio\VoiceStudio.exe'
           elif [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq "$F" xvfb >/dev/null; E=$(find /opt -name voicestudio-desktop -type f | head -1)
-          else M="$RUNNER_TEMP/mnt"; hdiutil attach "$F" -nobrowse -readonly -mountpoint "$M" >/dev/null; cp -R "$M/VoiceStudio.app" "$RUNNER_TEMP/"; hdiutil detach "$M" >/dev/null; E="$RUNNER_TEMP/VoiceStudio.app/Contents/MacOS/VoiceStudio"; codesign --verify --deep --strict "$RUNNER_TEMP/VoiceStudio.app" && echo "PROOF codesign valid"; spctl -a -vv "$RUNNER_TEMP/VoiceStudio.app" 2>&1 | sed 's/^/PROOF /' || true; fi
+          else M="$RUNNER_TEMP/mnt"; hdiutil attach "$F" -nobrowse -readonly -mountpoint "$M" >/dev/null; cp -R "$M/VoiceStudio.app" "$RUNNER_TEMP/"; hdiutil detach "$M" >/dev/null; E="$RUNNER_TEMP/VoiceStudio.app/Contents/MacOS/VoiceStudio"; [ "${{ inputs.art }}" = electron-release ] || codesign --force --deep -s - "$RUNNER_TEMP/VoiceStudio.app"; codesign --verify --deep --strict "$RUNNER_TEMP/VoiceStudio.app" && echo "PROOF codesign valid"; spctl -a -vv "$RUNNER_TEMP/VoiceStudio.app" 2>&1 | sed 's/^/PROOF /' || true; fi
           test -e "$E"; echo "VOICESTUDIO_PACKAGED_EXE=$E" >> "$GITHUB_ENV"; echo "PROOF installed $E"
       - shell: bash
         name: First setup and first sound
@@ -69,7 +68,7 @@ jobs:
             out.txt
             proxy.log
   update:
-    if: inputs.draft_run != ''
+    if: inputs.draft_run != '' && inputs.art == 'electron-release' && inputs.hosts == '[]'
     strategy:
       fail-fast: false
       matrix:
