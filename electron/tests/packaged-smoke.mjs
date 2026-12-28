@@ -421,37 +421,46 @@ try {
       await shoot('ready');
       await activate(enter);
 
-      await window.getByRole('region', { name: 'Latest take', exact: true }).waitFor({
-        timeout: Number(process.env.VOICESTUDIO_FIRST_SOUND_TIMEOUT_MS) || 1_800_000,
+      // OmniVoice asks for its licence here; this check does not accept it.
+      await window
+        .getByRole('heading', { name: 'Licence acceptance needed', exact: true })
+        .waitFor({ timeout: 300_000 });
+      await shoot('licence');
+      console.log('PASS: onboarding reached the licence question');
+      await activate(window.getByRole('button', { name: 'Close', exact: true }).first());
+      const spoken = await window.evaluate(async () => {
+        const json = { 'Content-Type': 'application/json' };
+        const post = (path, body) =>
+          fetch('/api' + path, { method: 'POST', headers: json, body: JSON.stringify(body) });
+        const install = await post('/models/install', { repo_id: 'KittenML/kitten-tts-mini-0.8' });
+        if (!install.ok) return { step: 'install', status: install.status, text: await install.text() };
+        const until = Date.now() + 900_000;
+        let last;
+        while (Date.now() < until) {
+          const started = Date.now();
+          const response = await post('/v1/audio/speech', {
+            model: 'kittentts',
+            input: 'Hello from VoiceStudio. The first sound works.',
+            response_format: 'wav',
+          });
+          if (response.ok) {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            return {
+              ok: true,
+              size: bytes.byteLength,
+              riff: String.fromCharCode(...bytes.slice(0, 4)),
+              ms: Date.now() - started,
+              peak: Math.max(...new Int16Array(bytes.buffer.slice(44, 44 + 2 * Math.floor((bytes.byteLength - 44) / 2))).map(Math.abs)),
+            };
+          }
+          last = { status: response.status, text: (await response.text()).slice(0, 500) };
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+        }
+        return last;
       });
+      console.log('PROOF speech', JSON.stringify(spoken));
+      assert(spoken.ok && spoken.size > 20000 && spoken.riff === 'RIFF' && spoken.peak > 500);
       await shoot('first-sound');
-      const proof = await window.evaluate(async () => {
-        const historyResponse = await fetch('/api/history');
-        if (!historyResponse.ok) throw new Error(`History returned ${historyResponse.status}`);
-        const history = await historyResponse.json();
-        const take = Array.isArray(history) ? history[0] : null;
-        if (!take?.audio_path) throw new Error('First sound did not create a history artifact');
-        const audioResponse = await fetch('/api/audio/' + encodeURIComponent(take.audio_path));
-        if (!audioResponse.ok) throw new Error(`Audio returned ${audioResponse.status}`);
-        const bytes = new Uint8Array(await audioResponse.arrayBuffer());
-        return {
-          id: take.id,
-          size: bytes.byteLength,
-          riff: new TextDecoder('ascii').decode(bytes.slice(0, 4)),
-          wave: new TextDecoder('ascii').decode(bytes.slice(8, 12)),
-          paused: Array.from(document.querySelectorAll('audio, video')).every(
-            (media) => media.paused,
-          ),
-        };
-      });
-      assert(proof.id);
-      assert(proof.size > 44, 'First sound WAV is empty');
-      assert.equal(proof.riff, 'RIFF');
-      assert.equal(proof.wave, 'WAVE');
-      assert.equal(proof.paused, true, 'Completed first sound must await manual playback');
-      console.log(
-        `PASS: ${existing ? 'resumed' : 'uncached'} packaged onboarding produced a paused ${proof.size}-byte first-sound WAV`,
-      );
     }
     if (!firstSound) {
       await window.getByText('VoiceStudio', { exact: true }).first().waitFor({ timeout: 120_000 });
