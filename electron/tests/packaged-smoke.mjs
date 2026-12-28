@@ -304,6 +304,7 @@ try {
     if (install) {
       console.log('Testing explicit installation in', profile);
       let state = await waitForRuntimeGate(window, firstSound ? 120_000 : 30_000);
+      await shoot('start');
       if (state.stage !== 'ready') {
         const installButton = window.getByRole('button', {
           name: 'Install',
@@ -351,6 +352,7 @@ try {
         name: /^(System check|Re-check)$/,
       });
       await systemCheck.waitFor({ timeout: 120_000 });
+      await shoot('system-check');
       await activate(systemCheck);
       await continueButton.waitFor({ state: 'visible' });
       await assertEventually(
@@ -360,6 +362,14 @@ try {
       );
       await activate(continueButton);
 
+      // The full model list sits behind the step's Advanced switch.
+      const advanced = window.getByRole('button', { name: 'Advanced', exact: true });
+      const showAdvanced = async () => {
+        await advanced.waitFor({ timeout: 120_000 });
+        if ((await advanced.getAttribute('aria-pressed')) !== 'true') await activate(advanced);
+      };
+      await shoot('models');
+      await showAdvanced();
       const requiredModel = window
         .locator('#model-k2-fsa-OmniVoice')
         .locator('xpath=ancestor::*[@data-slot="settings-row"][1]');
@@ -386,11 +396,17 @@ try {
       );
       await activate(continueButton);
 
-      const decline = window.getByRole('button', {
-        name: 'No thanks',
-        exact: true,
-      });
-      if (await decline.isVisible().catch(() => false)) await activate(decline);
+      await shoot('privacy');
+      for (const name of ['Keep everything local', 'No thanks']) {
+        const choice = window.getByRole('button', { name, exact: true }).first();
+        if (
+          await choice.waitFor({ timeout: 5_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await activate(choice);
+      }
       await assertEventually(
         async () => continueButton.isEnabled(),
         30_000,
@@ -402,11 +418,13 @@ try {
         exact: true,
       });
       await enter.waitFor();
+      await shoot('ready');
       await activate(enter);
 
       await window.getByRole('region', { name: 'Latest take', exact: true }).waitFor({
         timeout: Number(process.env.VOICESTUDIO_FIRST_SOUND_TIMEOUT_MS) || 1_800_000,
       });
+      await shoot('first-sound');
       const proof = await window.evaluate(async () => {
         const historyResponse = await fetch('/api/history');
         if (!historyResponse.ok) throw new Error(`History returned ${historyResponse.status}`);
@@ -493,6 +511,7 @@ try {
   }
 } catch (error) {
   const windows = app.windows();
+  await shoot('failed');
   if (windows[0])
     console.error(
       await windows[0]
@@ -519,6 +538,15 @@ try {
     if (!existing && !keepProfile)
       rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }
+}
+
+async function shoot(name) {
+  const dir = process.env.VOICESTUDIO_SMOKE_SHOTS;
+  if (dir)
+    await app
+      .windows()[0]
+      ?.screenshot({ path: join(dir, `${name}.png`) })
+      .catch((error) => console.log('No screenshot:', String(error).slice(0, 200)));
 }
 
 async function assertEventually(check, timeout, message) {

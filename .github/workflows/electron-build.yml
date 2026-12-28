@@ -51,14 +51,23 @@ jobs:
           VOICESTUDIO_RUNTIME_TIMEOUT_MS: '3600000'
           VOICESTUDIO_KEEP_TEST_PROFILE: '1'
           VOICESTUDIO_TEST_PROFILE: ''
+          OMNIVOICE_RAM_PREFLIGHT: '0'
         run: |
-          mkdir -p "$RUNNER_TEMP/s"; export TMPDIR="$RUNNER_TEMP/s" TMP="$RUNNER_TEMP/s" TEMP="$RUNNER_TEMP/s"
+          mkdir -p "$RUNNER_TEMP/s" "$GITHUB_WORKSPACE/shots"; export VOICESTUDIO_SMOKE_SHOTS="$PWD/shots"; [ "$RUNNER_OS" = Windows ] && export VOICESTUDIO_SMOKE_SHOTS="$(cygpath -w "$PWD/shots")"; export TMPDIR="$RUNNER_TEMP/s" TMP="$RUNNER_TEMP/s" TEMP="$RUNNER_TEMP/s"
           if [ "${{ matrix.net }}" = cut ]; then CUT_BYTES=20000000 node "$RUNNER_TEMP/tools/cutting-proxy.mjs" > proxy.log 2>&1 & sleep 2; [ "${{ matrix.net }}" = cut ] && export HTTPS_PROXY=http://127.0.0.1:8899 HTTP_PROXY=http://127.0.0.1:8899 NO_PROXY=127.0.0.1,localhost; fi
           df -h . | tail -1; S=$SECONDS; R=0
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node electron/tests/packaged-smoke.mjs --first-sound > out.txt 2>&1 || R=$?; else node electron/tests/packaged-smoke.mjs --first-sound > out.txt 2>&1 || R=$?; fi
           tail -40 out.txt | cut -c1-1500; echo "PROOF exit $R after $((SECONDS-S))s"; [ -f proxy.log ] && tail -1 proxy.log
           find "$RUNNER_TEMP/s" -name setup.log | head -1 | while read -r f; do echo "== setup.log"; grep -iE "resumable|fetch|retry|failed|Python|error" "$f" | cut -c1-260 | tail -60; done
           df -h . | tail -1; exit $R
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.host.art }}-${{ matrix.net }}
+          path: |
+            shots
+            out.txt
+            proxy.log
   update:
     if: inputs.draft_run != ''
     strategy:
