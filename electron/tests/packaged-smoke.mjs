@@ -450,7 +450,7 @@ try {
               size: bytes.byteLength,
               riff: String.fromCharCode(...bytes.slice(0, 4)),
               ms: Date.now() - started,
-              peak: Math.max(...new Int16Array(bytes.buffer.slice(44, 44 + 2 * Math.floor((bytes.byteLength - 44) / 2))).map(Math.abs)),
+peak: new Int16Array(bytes.buffer.slice(44, 44 + 2 * Math.floor((bytes.byteLength - 44) / 2))).reduce((top, value) => Math.max(top, Math.abs(value)), 0),
             };
           }
           last = { status: response.status, text: (await response.text()).slice(0, 500) };
